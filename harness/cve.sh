@@ -22,6 +22,9 @@ MAX_UNTIL_DAYS=30                           # a triaged CVE comes back for revie
 REBUILD_BUDGET="${CVE_REBUILD_BUDGET:-150}" # derivations one override may add to the build
 HARNESS="${CVE_HARNESS:-$(dirname "$(readlink -f "$0")")}"
 export CVE_DRY_RUN="${CVE_DRY_RUN:-}"
+# Nix reads the private service repositories with the gh login. The agent's environment is cleared.
+NIX_CONFIG="access-tokens = github.com=$(gh auth token)"
+export NIX_CONFIG
 
 log() { echo "cephalo-cve: $*" >&2; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }

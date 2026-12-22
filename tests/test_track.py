@@ -1,0 +1,64 @@
+"""The whitelist writer and the triage lookup (no network)."""
+
+import datetime as dt
+import json
+import os
+import sys
+import tempfile
+import tomllib
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "harness"))
+
+import track  # noqa: E402
+
+
+class Whitelist(unittest.TestCase):
+    def write(self, text, decisions, days="30"):
+        with tempfile.TemporaryDirectory() as d:
+            wl, dec = os.path.join(d, "wl.toml"), os.path.join(d, "dec.json")
+            with open(wl, "w") as f:
+                f.write(text)
+            with open(dec, "w") as f:
+                json.dump(decisions, f)
+            track.cmd_whitelist(wl, dec, days)
+            with open(wl) as f:
+                return f.read()
+
+    def test_merge_expire_and_lookup(self):
+        soon = (dt.datetime.now(dt.timezone.utc).date() + dt.timedelta(days=5)).isoformat()
+        old = (
+            "# header\n\n"
+            f'["git-2.56.1"]\ncve = ["CVE-1"]\ncomment = "old reason"\nuntil = "{soon}"\n\n'
+            '["gone-1"]\ncve = ["CVE-9"]\ncomment = "ended"\nuntil = "2020-01-01"\n'
+        )
+        out = self.write(old, [
+            {"name": "git-2.56.1", "cve": "CVE-2", "decision": "unfixed", "reason": 'has "quotes" \\ and é'},
+            {"name": "orc-0.4", "cve": "CVE-3", "decision": "false-positive", "reason": "another product"},
+            {"name": "x-1", "cve": "CVE-4", "decision": "override", "reason": "newer in unstable"},
+        ])
+        self.assertTrue(out.startswith("# header\n"))
+        wl = tomllib.loads(out)
+        self.assertEqual(set(wl), {"git-2.56.1", "orc-0.4"})
+        self.assertEqual(wl["git-2.56.1"]["cve"], ["CVE-1", "CVE-2"])
+        self.assertEqual(wl["git-2.56.1"]["until"], soon)  # the earlier review date wins
+        reason, until = track.triage_info(wl, {"name": "git-2.56.1", "package": "git", "cve": "CVE-2"})
+        self.assertEqual(reason, 'UNFIXED: has "quotes" \\ and é')
+        self.assertEqual(until, soon)
+        self.assertEqual(track.triage_info(wl, {"name": "a-1", "package": "a", "cve": "CVE-2"}), (None, None))
+
+
+
+class Body(unittest.TestCase):
+    def test_untrusted_text_stays_inside(self):
+        d = {"id": "x", "cve": "CVE-1", "package": "p", "source": "vulnix", "status": "open",
+             "description": "ends --> here @someone <img src=x>"}
+        text = track.body(d)
+        self.assertEqual(text.count("-->"), 2)  # the quote and the end of the block
+        self.assertNotIn("@someone", text.split("<!--")[0])
+        self.assertNotIn("<img", text.split("<!--")[0])
+        self.assertEqual(json.loads(track.BLOCK.search(text).group(1)), d)
+
+
+if __name__ == "__main__":
+    unittest.main()

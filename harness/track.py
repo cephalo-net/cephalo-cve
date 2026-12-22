@@ -3,6 +3,7 @@ and renders agent transcripts. Schema: README.md ("Tracker schema"). Called by h
 
   track.py sync FINDINGS.json WHITELIST.toml RUN        create/update issues, close fixed ones
   track.py mark IDS.json STATUS PR SESSION RUN          set status/pr/session on these ids
+  track.py triaged ROWS.json WHITELIST.toml PR SESSION RUN   set the whitelisted rows to triaged
   track.py whitelist FILE DECISIONS.json DAYS           drop ended entries, add the decisions
   track.py run RUN.json                                 add a comment to the runs issue
   track.py transcript STREAM.jsonl OUT.md               agent stream-json -> Markdown
@@ -272,6 +273,24 @@ def cmd_mark(ids_path, status, pr, session, run):
             save(number, d)
 
 
+def cmd_triaged(rows_path, wl_path, pr, session, run):
+    """Set the whitelisted rows to triaged, with the reason and the end date of their entry."""
+    with open(rows_path) as f:
+        rows = merge_rows(json.load(f))
+    with open(wl_path, "rb") as f:
+        wl = tomllib.load(f)
+    have = issues()
+    for r in rows:
+        if not r.get("whitelisted") or finding_id(r) not in have:
+            continue
+        number, old, _ = have[finding_id(r)]
+        if old.get("status") == "triaged":
+            continue
+        reason, until = triage_info(wl, r)
+        save(number, dict(old, status="triaged", reason=reason, until=until, pr=pr or old.get("pr"),
+                          session=session or old.get("session"), run=run))
+
+
 def cmd_run(run_path):
     run = json.load(open(run_path))
     ensure_labels()
@@ -336,7 +355,7 @@ def cmd_transcript(src, dst):
 
 
 def main(argv):
-    cmds = {"sync": cmd_sync, "mark": cmd_mark, "whitelist": cmd_whitelist, "run": cmd_run, "transcript": cmd_transcript}
+    cmds = {"sync": cmd_sync, "mark": cmd_mark, "triaged": cmd_triaged, "whitelist": cmd_whitelist, "run": cmd_run, "transcript": cmd_transcript}
     if len(argv) < 2 or argv[1] not in cmds:
         print(__doc__, file=sys.stderr)
         return 2

@@ -367,8 +367,9 @@ $(if [[ -s "$STATE/decisions.json" ]]; then jq -r '.[] | "- `\(.name)` \(.cve), 
     pr_url=$(.agents/skills/open-pr/open-pr.sh -R "$REPO" --head "$BRANCH" --title "$title" --body-file "$STATE/pr-body.md" | grep -m1 '^https://')
   fi
   outcome="pr"
-  jq -s 'add | map("\(.source):\(.package):\(.cve)")' "$STATE/fixed.json" "$STATE/triaged.json" >"$STATE/ids.json"
+  jq 'map("\(.source):\(.package):\(.cve)")' "$STATE/fixed.json" >"$STATE/ids.json"
   track mark "$STATE/ids.json" fixing "$pr_url" "$session" "$run"
+  track triaged "$STATE/final.json" security/vulnix-whitelist.toml "$pr_url" "$session" "$run"
   log "$pr_url"
 }
 

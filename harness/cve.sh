@@ -28,7 +28,8 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 track() { python3 "$HARNESS/track.py" "$@"; }
 hosts() { nix eval --json "$1#nixosConfigurations" --apply builtins.attrNames | jq -r '.[]'; }
 toplevel() { echo "$1#nixosConfigurations.$2.config.system.build.toplevel"; }
-count_open() { jq '[.[] | select(.whitelisted | not)] | length' "$1"; }
+# CVEs per package: a package present in two versions counts once.
+count_open() { jq 'map(select(.whitelisted | not)) | unique_by([.package, .cve]) | length' "$1"; }
 
 # ---- Scan ----
 
@@ -238,7 +239,8 @@ resolved() {
     ($after[0] | group_by([.package, .cve])
       | map({key: "\(.[0].package) \(.[0].cve)", value: (if all(.whitelisted) then "whitelisted" else "open" end)})
       | from_entries) as $a
-    | map(select(.whitelisted | not) | select(($a["\(.package) \(.cve)"] // "gone") == $how))' "$1"
+    | map(select(.whitelisted | not) | select(($a["\(.package) \(.cve)"] // "gone") == $how))
+    | unique_by([.package, .cve]) | sort_by(-(.score // 10))' "$1"
 }
 
 table() {
@@ -247,7 +249,7 @@ table() {
 }
 
 cmd_run() {
-  local work="${STATE:?}/infra" pr queued title body fixed triaged
+  local work="${STATE:?}/infra" pr queued title body fixed triaged unfixed
   mkdir -p "$STATE"
   exec 9>"$STATE/lock"
   flock -n 9 || { log "another run is in progress"; exit 0; }
@@ -316,11 +318,17 @@ cmd_run() {
   if ((fixed + triaged == 0)); then outcome=no-change; return; fi
 
   # 3. Commit, push, and open (or update) the pull request with auto-merge.
-  title="CVEs: $fixed fixed, $triaged triaged, $n_after open"
+  # Real CVEs without a fix are whitelisted for a while too: count them apart, so nothing looks resolved.
+  unfixed=0
+  if [[ -s "$STATE/decisions.json" ]]; then
+    unfixed=$(jq 'map(select(.decision == "unfixed")) | unique_by([.package, .cve]) | length' "$STATE/decisions.json")
+  fi
+  title="CVEs: $fixed fixed, $((triaged - unfixed)) not affected, $((unfixed + n_after)) without a fix"
+  notes+=("$unfixed triaged CVEs are real and have no fix yet (\`unfixed\` below).")
   body="Opened by [cephalo-cve](https://github.com/cephalo-net/cephalo-cve) (docs/cve.md), run \`$run\`.
 
 ${lockmsg:+- nixpkgs $lockmsg
-}- Open CVEs with score >= $MIN_SCORE on all nodes: $n_before before, $n_after after.
+}- CVEs with score >= $MIN_SCORE on all nodes: $n_before not triaged before, $n_after after.
 - Agent: $agent (\`$MODEL\`)${session:+, [session]($session)}
 $(if ((${#notes[@]})); then printf -- '- %s\n' "${notes[@]}"; fi)
 

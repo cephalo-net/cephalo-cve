@@ -48,6 +48,14 @@ class Whitelist(unittest.TestCase):
         self.assertEqual(track.triage_info(wl, {"name": "a-1", "package": "a", "cve": "CVE-2"}), (None, None))
 
 
+class Rows(unittest.TestCase):
+    def test_two_versions_are_one_finding(self):
+        row = {"source": "vulnix", "package": "glibc", "cve": "CVE-1", "name": "glibc-1", "version": "1",
+               "nodes": ["bigfin"], "whitelisted": True}
+        out = track.merge_rows([row, dict(row, name="glibc-2", version="2", nodes=["nautilus"], whitelisted=False)])
+        self.assertEqual(len(out), 1)
+        self.assertEqual((out[0]["version"], out[0]["nodes"], out[0]["whitelisted"]), ("1, 2", ["bigfin", "nautilus"], False))
+
 
 class Body(unittest.TestCase):
     def test_untrusted_text_stays_inside(self):

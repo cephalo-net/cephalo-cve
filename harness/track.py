@@ -167,8 +167,28 @@ def pr_open(url):
         return False
 
 
+def finding_id(r):
+    # The same npm package can be vulnerable in two service repositories: two findings, two fixes.
+    where = r["repo"].split("/")[-1] + "/" if r["source"] == "dependabot" else ""
+    return f"{r['source']}:{where}{r['package']}:{r['cve']}"
+
+
+def merge_rows(rows):
+    """One row per finding id: a package can be present in two versions, on one node or on several."""
+    out = {}
+    for r in rows:
+        m = out.setdefault(finding_id(r), dict(r))
+        if m["version"] != r["version"] and r["version"] not in m["version"].split(", "):
+            m["version"] += ", " + r["version"]
+        m["nodes"] = sorted(set(m["nodes"]) | set(r["nodes"]))
+        if not r.get("whitelisted"):
+            m["whitelisted"] = False
+    return list(out.values())
+
+
 def cmd_sync(findings_path, wl_path, run):
-    rows = json.load(open(findings_path))
+    with open(findings_path) as f:
+        rows = merge_rows(json.load(f))
     with open(wl_path, "rb") as f:
         wl = tomllib.load(f)
     ensure_labels()
@@ -176,7 +196,7 @@ def cmd_sync(findings_path, wl_path, run):
     seen = set()
     t = now()
     for r in rows:
-        fid = f"{r['source']}:{r['package']}:{r['cve']}"
+        fid = finding_id(r)
         seen.add(fid)
         number, old, _ = have.get(fid, (None, {}, None))
         d = dict(old)

@@ -77,7 +77,7 @@ token.
 -->
 ```
 
-- `id`: `<source>:<package>:<CVE or GHSA id>`, stable across versions. `source`: `vulnix` or
+- `id`: `<source>:<package>:<CVE or GHSA id>` (Dependabot: `<repository>/<package>`), stable across versions. `source`: `vulnix` or
   `dependabot`. `repo`: where the fix lands (infra, or the service repository for Dependabot).
 - `status`: `open` (no fix yet), `fixing` (a pull request is open), `triaged` (whitelisted
   until `until`, because of `reason`), `fixed` (gone from `main`).

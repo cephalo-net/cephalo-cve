@@ -4,7 +4,8 @@ One process:
   - every REFRESH_INTERVAL seconds: read the `cve` issues and the comments of the `cve-runs` issue
     of INFRA_REPO from the public GitHub API (conditional requests);
   - serves on BIND:PORT (127.0.0.1; the tailnet reaches it through tailscale serve):
-    `/` the page, `/status.json` the data, `/healthz` liveness (200 even when GitHub is down).
+    `/` the page, `/fragment.html` its content for the cephalo net site, `/status.json` the data,
+    `/healthz` liveness (200 even when GitHub is down).
 
 State in $STATE_DIRECTORY: the last good data and the HTTP cache (ETags), so a restart shows data
 at once and its first refresh costs 304s.
@@ -110,6 +111,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with store.lock:
                 page = store.page
             self.send(page, "text/html; charset=utf-8")
+        elif path == "/fragment.html":  # shown inside the cephalo net site, at /cve
+            with store.lock:
+                data = store.data
+            self.send(render.fragment(data).encode(), "text/html; charset=utf-8")
         elif path == "/status.json":
             with store.lock:
                 body = json.dumps(store.data, indent=2).encode()

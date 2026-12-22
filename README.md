@@ -1,17 +1,20 @@
 # cephalo-cve
 
-On-demand CVE detection and resolution for cephalo net. Two parts:
+Scheduled CVE detection for cephalo net, with an optional fix step. Two parts:
 
-- **`cephalo-cve`** (the harness): runs on nautilus as `peter`, only when started
-  (`systemctl --user start cephalo-cve`, or `cephalo-cve` in a shell or Claude session). No timer.
+- **`cephalo-cve`** (the harness): runs on nautilus as `peter`. A daily timer starts `cephalo-cve run`,
+  which scans and posts issues: a script around vulnix, no model and no pull request.
+  `cephalo-cve fix` also updates nixpkgs and lets an agent triage the rest. Nothing schedules it.
 - **`cephalo-cve-status`** (the status page): a tailnet-only service on nautilus that shows every
-  tracked CVE, the pull request fixing it, and the agent session that handled it.
+  tracked CVE and, if there is one, its pull request and agent session.
 
 The infra repository ([cephalo-net/infra](https://github.com/cephalo-net/infra)) pins this
 flake, runs the harness as a user unit, places the status page, and holds the data the harness
 acts on: `security/vulnix-whitelist.toml` and `security/overrides.nix`. Design: `docs/cve.md` there.
 
-## Flow of one run
+## Flow
+
+The daily `run` does steps 1, 2 and the comment of step 7. `fix` does all of them.
 
 1. **Scan.** Build every node's system from infra `main` and run
    [vulnix](https://github.com/nix-community/vulnix) on each runtime closure. vulnix matches
@@ -105,8 +108,9 @@ One issue titled `cephalo-cve runs` with label `cve-runs`. Each run adds a comme
 -->
 ```
 
-`outcome`: `clean` (nothing open), `pr` (opened or updated), `no-change`, `waiting` (the
-previous pull request is in the merge queue), `failed`. `agent`: `ok`, `failed`, `skipped`.
+`outcome`: `clean` (nothing open), `scanned` (a scan that found open CVEs), `pr` (opened or updated), `no-change`, `waiting` (the
+previous pull request is in the merge queue), `failed`. `agent`: `ok`, `failed`, `skipped`
+(then `model` is null). `notes` of a scan list what is new and what is gone since the last one.
 
 ## Settings (environment of the harness)
 
@@ -118,7 +122,7 @@ previous pull request is in the merge queue), `failed`. `agent`: `ok`, `failed`,
 | `CVE_REBUILD_BUDGET` | 150 | Derivations one override may add to the build |
 | `CVE_AGENT_TIMEOUT` | 1h | |
 | `CVE_DIR` | `~/.local/share/cephalo-cve` | State: the infra checkout, scans, the transcript |
-| `CVE_DRY_RUN` | | `1`: no push, issues or gist; the pull request body goes to `$CVE_DIR/pr-body.md` |
+| `CVE_DRY_RUN` | | `1`: no push, issues or gist; a `fix` writes its pull request body to `$CVE_DIR/pr-body.md` |
 
 ## Development
 

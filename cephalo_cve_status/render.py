@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 SEVERITIES = ("critical", "high", "medium", "low", "unknown")
 STATUSES = ("open", "fixing", "triaged", "fixed")
-HOME = "http://map.cephalo.nikopoulos.xyz:8070/home"  # the index of every page on cephalo net
+SITE = "http://map.cephalo.nikopoulos.xyz:8070"  # the cephalo net site (cephalo-map); it shows this page at /cve
 
 
 def e(s):
@@ -190,7 +190,7 @@ def summary(findings):
     return f'<div class="tiles">{st}</div><div class="small muted">Not fixed, by severity:</div><div class="tiles">{sv}</div>'
 
 
-CSS = """
+BASE_CSS = """
 :root { --fg:#1d2939; --muted:#667085; --line:#e4e7ec; --bg:#f8fafc; --card:#fff; --accent:#3a74c4; }
 @media (prefers-color-scheme: dark) {
   :root { --fg:#e4e7ec; --muted:#98a2b3; --line:#344054; --bg:#0f1520; --card:#182230; --accent:#7aa7e6; }
@@ -204,38 +204,43 @@ a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:under
 main { padding:16px 24px; max-width:1500px; }
 section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; overflow-x:auto; }
 section h2 { font-size:15px; margin:0 0 10px; }
-.status, .muted { color:var(--muted); } .status { font-size:13px; }
-.small { font-size:12px; } .nowrap { white-space:nowrap; }
+.status { color:var(--muted); font-size:13px; }
 table { border-collapse:collapse; width:100%; font-size:13px; }
 th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
 th { color:var(--muted); font-weight:600; }
-td ul { margin:0; padding-left:16px; }
-td.links a { margin-right:8px; white-space:nowrap; }
 code { font:12px ui-monospace, SFMono-Regular, Menlo, monospace; }
-.desc { color:var(--muted); font-size:12px; max-width:44em; margin-top:2px; }
 .err { color:#b42318; white-space:pre-wrap; }
 details summary { cursor:pointer; color:var(--accent); margin:4px 0 8px; }
+"""
+
+# What the cephalo net site (cephalo-map) does not have in its own style.
+CSS = """
+.muted { color:var(--muted); }
+.small { font-size:12px; } .nowrap { white-space:nowrap; }
+td ul { margin:0; padding-left:16px; }
+td.links a { margin-right:8px; white-space:nowrap; }
+.desc { color:var(--muted); font-size:12px; max-width:44em; margin-top:2px; }
 .tiles { display:flex; flex-wrap:wrap; gap:10px; margin:6px 0 12px; }
 .tile { border:1px solid var(--line); border-radius:8px; padding:8px 14px; min-width:96px; text-align:center; }
 .tile .n { font-size:22px; font-weight:600; }
 .badge, .sev { display:inline-block; font-size:11px; font-weight:600; padding:1px 7px; border-radius:4px; text-transform:uppercase; letter-spacing:.03em; }
 .st-open { background:#fbe2e2; color:#9b2c2c; } .st-fixing { background:#e7f0fb; color:#1d4d8f; }
 .st-triaged { background:#fef0c7; color:#93370d; } .st-fixed { background:#dcf2e3; color:#1e6b3e; }
-.out-clean, .out-pr { background:#dcf2e3; color:#1e6b3e; } .out-failed { background:#fbe2e2; color:#9b2c2c; }
+.out-clean, .out-pr, .out-scanned { background:#dcf2e3; color:#1e6b3e; } .out-failed { background:#fbe2e2; color:#9b2c2c; }
 .out-no-change, .out-waiting { background:#eceff3; color:#475467; }
 .sev-critical { background:#7a1a1a; color:#fff; } .sev-high { background:#d92d20; color:#fff; }
 .sev-medium { background:#f79009; color:#1d2939; } .sev-low { background:#fde68a; color:#1d2939; }
 .sev-unknown { background:#d0d5dd; color:#1d2939; }
 @media (prefers-color-scheme: dark) {
   .st-open, .out-failed { background:#55201f; color:#fda29b; } .st-fixing { background:#1d3557; color:#b2ccf2; }
-  .st-triaged { background:#4e3510; color:#fedf89; } .st-fixed, .out-clean, .out-pr { background:#1b3d29; color:#a6e3bc; }
+  .st-triaged { background:#4e3510; color:#fedf89; } .st-fixed, .out-clean, .out-pr, .out-scanned { background:#1b3d29; color:#a6e3bc; }
   .out-no-change, .out-waiting { background:#2b3442; color:#d0d5dd; }
 }
 """
 
 
-def page(data, now=None):
-    """`data`: {"findings", "runs", "runs_issue", "repo", "fetched_at", "error"}."""
+def fragment(data):
+    """The page without its frame, for the cephalo net site. `data`: {"findings", "runs", "runs_issue", "repo", "fetched_at", "error"}."""
     findings = data.get("findings") or []
     runs = data.get("runs") or []
     repo = data.get("repo") or "cephalo-net/infra"
@@ -245,14 +250,18 @@ def page(data, now=None):
     if data.get("error"):
         status += f'<div class="err">Last fetch failed: {e(data["error"])}</div>'
     issues = f"https://github.com/{repo}/issues?q=label%3Acve"
-    body = f"""<p class="status">{status}</p>
+    links = f'{link(issues, "All CVE issues")} · ' + (f'{link(data.get("runs_issue"), "Run log")} · ' if data.get("runs_issue") else "")
+    return f"""<style>{CSS}</style><p class="status">{links}{status}</p>
 <section><h2>Summary</h2>{summary(findings)}</section>
 <section><h2>Not fixed ({len(active)})</h2>{findings_table(active, "Nothing open: no tracked vulnerability is waiting for a fix.")}</section>
 <section><details><summary>Fixed ({len(fixed)})</summary>{findings_table(fixed, "No fixed findings yet.")}</details></section>
 <section><h2>Runs ({len(runs)})</h2>{runs_table(runs)}</section>"""
-    nav = f'{link(issues, "Issues")}{link(data.get("runs_issue"), "Runs issue")}<a href="/status.json">status.json</a>'
+
+
+def page(data):
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cephalo net CVEs</title><style>{CSS}</style></head>
-<body><header><h1><a href="{HOME}" style="color:inherit">cephalo net</a> CVEs</h1><nav><a href="{HOME}">Home</a>{nav}</nav></header>
-<main>{body}</main></body></html>"""
+<title>cephalo net CVEs</title><style>{BASE_CSS}</style></head>
+<body><header><h1><a href="{SITE}/home" style="color:inherit">cephalo net</a></h1>
+<nav><a href="{SITE}/home">Home</a><a href="{SITE}/">Map</a><a href="{SITE}/cve">CVEs</a><a href="{SITE}/services">Services</a></nav></header>
+<main>{fragment(data)}</main></body></html>"""

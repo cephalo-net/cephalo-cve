@@ -1,7 +1,7 @@
 """cephalo-cve tracker: keeps one GitHub issue per finding in cephalo-net/infra, the runs log,
 and renders agent transcripts. Schema: README.md ("Tracker schema"). Called by harness/cve.sh.
 
-  track.py sync FINDINGS.json WHITELIST.toml RUN        create/update issues, close fixed ones
+  track.py sync FINDINGS.json WHITELIST.toml RUN [CHANGES.json]  create/update issues, close fixed ones
   track.py mark IDS.json STATUS PR SESSION RUN          set status/pr/session on these ids
   track.py triaged ROWS.json WHITELIST.toml PR SESSION RUN   set the whitelisted rows to triaged
   track.py whitelist FILE DECISIONS.json DAYS           drop ended entries, add the decisions
@@ -187,14 +187,14 @@ def merge_rows(rows):
     return list(out.values())
 
 
-def cmd_sync(findings_path, wl_path, run):
+def cmd_sync(findings_path, wl_path, run, changes_path=None):
     with open(findings_path) as f:
         rows = merge_rows(json.load(f))
     with open(wl_path, "rb") as f:
         wl = tomllib.load(f)
     ensure_labels()
     have = issues()
-    seen = set()
+    seen, changes = set(), []
     t = now()
     for r in rows:
         fid = finding_id(r)
@@ -216,9 +216,9 @@ def cmd_sync(findings_path, wl_path, run):
         elif old.get("status") == "fixing" and pr_open(old.get("pr")):
             pass  # our pull request is still on its way
         else:
-            d.update(status="open", reason=None, until=None)
-            if old.get("status") == "fixed":
-                d["pr"] = None
+            d.update(status="open", reason=None, until=None, pr=None, session=None)
+        if number is None or old.get("status") == "fixed":
+            changes.append(f"New: {r['cve']} in {r['package']} ({r.get('score') or 'no score'})")
         if d != old:
             save(number, d)
     for fid, (number, old, _) in have.items():
@@ -226,6 +226,10 @@ def cmd_sync(findings_path, wl_path, run):
             d = dict(old, status="fixed", fixed_at=t, run=run)
             save(number, d)
             log(f"fixed {fid}")
+            changes.append(f"Gone: {old['cve']} in {old['package']}")
+    if changes_path:
+        with open(changes_path, "w") as f:
+            json.dump(changes, f)
 
 
 def cmd_whitelist(path, decisions_path, days):

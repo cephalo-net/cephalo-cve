@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# cephalo-cve: find CVEs in what the nodes of cephalo net run, track them as issues, and open a pull
-# request that resolves them. On demand only, no timer. README.md has the flow and the tracker schema.
+# cephalo-cve: find CVEs in what the nodes of cephalo net run and post them as issues. README.md has the
+# flow and the tracker schema.
 #
-#   cephalo-cve [run]                  the whole flow
-#   cephalo-cve scan [-o FILE] [DIR]   list the CVEs of every node of the infra checkout DIR (default .)
+#   cephalo-cve [run]                  scan infra main and post the result: no model, no pull request.
+#                                      The daily timer on nautilus runs this
+#   cephalo-cve scan [-o FILE] [DIR]   only list the CVEs of the infra checkout DIR (default .)
+#   cephalo-cve fix                    run, then update nixpkgs, let an agent triage the rest and open a pull
+#                                      request. Not scheduled: for later, by hand
 #
-# CVE_DRY_RUN=1: no push, no issues, no gist; the pull request body goes to $CVE_DIR/pr-body.md.
+# CVE_DRY_RUN=1: no push, no issues, no gist; what it would do goes to the log and $CVE_DIR.
 #
-# The agent (Claude Code on an OpenRouter model) reads untrusted text (NVD), so it runs in a sandbox
-# without the home directory, credentials or a shell. It only writes decisions.json. This script checks
-# each decision, edits the files, and pushes.
+# The agent of `fix` (Claude Code on an OpenRouter model) reads untrusted text (NVD), so it runs in a
+# sandbox without the home directory, credentials or a shell. It only writes decisions.json. This script
+# checks each decision, edits the files, and pushes.
 set -euo pipefail
 
 REPO=cephalo-net/infra
@@ -228,7 +231,7 @@ record() {
     def opt: if . == "" then null else . end;
     { run: $run, started: $started, finished: $finished, outcome: $outcome, main: $main,
       before: ($before | opt | if . then tonumber else . end), after: ($after | opt | if . then tonumber else . end),
-      nixpkgs: ($nixpkgs | opt), model: $model, agent: $agent, pr: ($pr | opt), session: ($session | opt),
+      nixpkgs: ($nixpkgs | opt), model: (if $agent == "skipped" then null else $model end), agent: $agent, pr: ($pr | opt), session: ($session | opt),
       notes: $ARGS.positional }' --args "${notes[@]}" >"$STATE/run.json"
   track run "$STATE/run.json" || log "could not record the run"
   log "outcome: $outcome"
@@ -252,7 +255,7 @@ table() {
 }
 
 cmd_run() {
-  local work="${STATE:?}/infra" pr queued title body fixed triaged unfixed
+  local mode="$1" work="${STATE:?}/infra" pr queued title body fixed triaged unfixed line
   mkdir -p "$STATE"
   exec 9>"$STATE/lock"
   flock -n 9 || { log "another run is in progress"; exit 0; }
@@ -271,9 +274,11 @@ cmd_run() {
   jq -s 'add' "$STATE/before.json" "$STATE/dependabot.json" >"$STATE/findings.json"
   main_rev=$(git rev-parse --short HEAD) n_before=$(count_open "$STATE/before.json")
   trap record EXIT
-  track sync "$STATE/findings.json" security/vulnix-whitelist.toml "$run"
+  track sync "$STATE/findings.json" security/vulnix-whitelist.toml "$run" "$STATE/changes.json"
+  while IFS= read -r line; do notes+=("$line"); done < <(jq -r '.[]' "$STATE/changes.json")
 
   if ((n_before == 0)); then outcome=clean; return; fi
+  if [[ "$mode" == run ]]; then outcome=scanned; return; fi
   pr=$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json number -q '.[0].number // empty')
   if [[ -n "$pr" ]]; then
     pr_url="https://github.com/$REPO/pull/$pr"
@@ -374,7 +379,7 @@ $(if [[ -s "$STATE/decisions.json" ]]; then jq -r '.[] | "- `\(.name)` \(.cve), 
 }
 
 case "${1:-run}" in
-run) cmd_run ;;
+run | fix) cmd_run "${1:-run}" ;;
 scan) shift; cmd_scan "$@" ;;
-*) echo "usage: cephalo-cve [run | scan [-o FILE] [DIR]]" >&2; exit 2 ;;
+*) echo "usage: cephalo-cve [run | scan [-o FILE] [DIR] | fix]" >&2; exit 2 ;;
 esac

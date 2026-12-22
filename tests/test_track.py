@@ -7,6 +7,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "harness"))
 
@@ -66,6 +67,28 @@ class Body(unittest.TestCase):
         self.assertNotIn("@someone", text.split("<!--")[0])
         self.assertNotIn("<img", text.split("<!--")[0])
         self.assertEqual(json.loads(track.BLOCK.search(text).group(1)), d)
+
+
+class Sync(unittest.TestCase):
+    def test_new_reopened_and_gone(self):
+        saved = []
+        old = {"id": "vulnix:a:CVE-1", "cve": "CVE-1", "package": "a", "status": "triaged", "reason": "r",
+               "pr": "https://x", "session": "https://y"}
+        gone = {"id": "vulnix:b:CVE-2", "cve": "CVE-2", "package": "b", "status": "open"}
+        row = {"source": "vulnix", "version": "1", "nodes": ["n"], "score": 9.8, "whitelisted": False}
+        with tempfile.TemporaryDirectory() as d:
+            rows, wl, out = (os.path.join(d, n) for n in ("rows", "wl", "out"))
+            with open(rows, "w") as f:
+                json.dump([dict(row, package="a", name="a-1", cve="CVE-1"), dict(row, package="c", name="c-1", cve="CVE-3")], f)
+            open(wl, "w").close()
+            with mock.patch.multiple(track, ensure_labels=lambda: None, save=lambda n, d: saved.append((n, d)),
+                                     issues=lambda: {old["id"]: (1, old, "open"), gone["id"]: (2, gone, "open")}):
+                track.cmd_sync(rows, wl, "run", out)
+            with open(out) as f:
+                changes = json.load(f)
+        self.assertEqual(changes, ["New: CVE-3 in c (9.8)", "Gone: CVE-2 in b"])
+        self.assertEqual([(n, d["status"]) for n, d in saved], [(1, "open"), (None, "open"), (2, "fixed")])
+        self.assertIsNone(saved[0][1]["pr"])
 
 
 if __name__ == "__main__":

@@ -62,12 +62,14 @@ def vuln_id(f):
 
 
 def order(findings):
-    """(active, fixed): active by score desc (unknown last), then id; fixed most recent first."""
-    active = [f for f in findings if f.get("status") != "fixed"]
+    """(active, harmless, fixed): the first two by score desc (unknown last), then id; fixed most recent first."""
+    active = [f for f in findings if f.get("status") not in ("fixed", "triaged")]
+    harmless = [f for f in findings if f.get("status") == "triaged"]
     fixed = [f for f in findings if f.get("status") == "fixed"]
-    active.sort(key=lambda f: (-(score_of(f) if score_of(f) is not None else -1), str(f.get("id"))))
+    for rows in (active, harmless):
+        rows.sort(key=lambda f: (-(score_of(f) if score_of(f) is not None else -1), str(f.get("id"))))
     fixed.sort(key=lambda f: str(f.get("fixed_at") or f.get("last_seen") or ""), reverse=True)
-    return active, fixed
+    return active, harmless, fixed
 
 
 def counts(findings):
@@ -76,7 +78,7 @@ def counts(findings):
     for f in findings:
         st = f.get("status")
         by_status[st] = by_status.get(st, 0) + 1
-        if st != "fixed":
+        if st not in ("fixed", "triaged"):
             by_sev[severity(score_of(f))] += 1
     return by_status, by_sev
 
@@ -114,7 +116,7 @@ def finding_row(f):
     pkg = e(f.get("package")) + (f' <span class="muted">{e(f.get("version"))}</span>' if f.get("version") else "")
     st = str(f.get("status") or "open")
     status = f'<span class="badge st-{e(st)}">{e(st)}</span>'
-    if st == "triaged":
+    if st in ("open", "triaged"):
         if f.get("reason"):
             status += f'<div class="small">{e(f["reason"])}</div>'
         if f.get("until"):
@@ -187,7 +189,7 @@ def summary(findings):
         for s, n in by_sev.items()
         if s != "unknown" or n
     )
-    return f'<div class="tiles">{st}</div><div class="small muted">Not fixed, by severity:</div><div class="tiles">{sv}</div>'
+    return f'<div class="tiles">{st}</div><div class="small muted">Open, by severity:</div><div class="tiles">{sv}</div>'
 
 
 BASE_CSS = """
@@ -244,7 +246,7 @@ def fragment(data):
     findings = data.get("findings") or []
     runs = data.get("runs") or []
     repo = data.get("repo") or "cephalo-net/infra"
-    active, fixed = order(findings)
+    active, harmless, fixed = order(findings)
     fetched = data.get("fetched_at")
     status = f"Data from GitHub, refreshed {e(when(fetched))} UTC." if fetched else "Not fetched from GitHub yet."
     if data.get("error"):
@@ -253,8 +255,9 @@ def fragment(data):
     links = f'{link(issues, "All CVE issues")} · ' + (f'{link(data.get("runs_issue"), "Run log")} · ' if data.get("runs_issue") else "")
     return f"""<style>{CSS}</style><p class="status">{links}{status}</p>
 <section><h2>Summary</h2>{summary(findings)}</section>
-<section><h2>Not fixed ({len(active)})</h2>{findings_table(active, "Nothing open: no tracked vulnerability is waiting for a fix.")}</section>
-<section><details><summary>Fixed ({len(fixed)})</summary>{findings_table(fixed, "No fixed findings yet.")}</details></section>
+<section><h2>Open ({len(active)})</h2>{findings_table(active, "Nothing open: no tracked vulnerability is waiting for a fix.")}</section>
+<section><details><summary>Closed, does not affect the nodes ({len(harmless)})</summary>{findings_table(harmless, "None.")}</details></section>
+<section><details><summary>Closed, fixed ({len(fixed)})</summary>{findings_table(fixed, "No fixed findings yet.")}</details></section>
 <section><h2>Runs ({len(runs)})</h2>{runs_table(runs)}</section>"""
 
 

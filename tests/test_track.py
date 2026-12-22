@@ -81,14 +81,27 @@ class Sync(unittest.TestCase):
             with open(rows, "w") as f:
                 json.dump([dict(row, package="a", name="a-1", cve="CVE-1"), dict(row, package="c", name="c-1", cve="CVE-3")], f)
             open(wl, "w").close()
-            with mock.patch.multiple(track, ensure_labels=lambda: None, save=lambda n, d: saved.append((n, d)),
+            with mock.patch.multiple(track, ensure_labels=lambda: None, save=lambda n, d, pending=False: saved.append((n, d)),
                                      issues=lambda: {old["id"]: (1, old, "open"), gone["id"]: (2, gone, "open")}):
                 track.cmd_sync(rows, wl, "run", out)
             with open(out) as f:
                 changes = json.load(f)
-        self.assertEqual(changes, ["New: CVE-3 in c (9.8)", "Gone: CVE-2 in b"])
+        self.assertEqual(changes, {"open": 2, "changes": ["New: CVE-3 in c (9.8)", "Gone: CVE-2 in b"]})
         self.assertEqual([(n, d["status"]) for n, d in saved], [(1, "open"), (None, "open"), (2, "fixed")])
         self.assertIsNone(saved[0][1]["pr"])
+
+    def test_harmless_closes_and_unfixed_stays_open(self):
+        calls = []
+        harmless, real = ({"id": f"vulnix:{p}:CVE-1", "cve": "CVE-1", "package": p, "source": "vulnix"} for p in "ab")
+        track.set_triage(harmless, "Other product.", "2027-01-21")
+        track.set_triage(real, "UNFIXED: no patch.", "2027-01-21")
+        self.assertEqual((real["status"], real["reason"]), ("open", "No fix yet: no patch."))
+        with mock.patch.object(track, "gh", lambda *a, body=None: calls.append(body)):
+            track.save(1, harmless)
+            track.save(1, harmless, pending=True)
+            track.save(2, real)
+        self.assertEqual([c["state"] for c in calls], ["closed", "open", "open"])
+        self.assertIn("No fix yet: no patch.", calls[2]["body"])
 
 
 if __name__ == "__main__":

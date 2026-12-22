@@ -113,8 +113,9 @@ def body(d):
         f"| [{d['cve']}]({ref}){' · ' + link(d.get('alert'), 'alert') if d.get('alert') else ''} |",
         "",
     ]
-    if d["status"] == "triaged":
-        lines += [f"Triaged until {d.get('until')}: {safe(d.get('reason'))}", ""]
+    if d.get("reason"):
+        what = f"Does not affect the nodes (triaged until {d.get('until')}): " if d["status"] == "triaged" else ""
+        lines += [what + safe(d["reason"]), ""]
     lines += [
         "> " + safe(d.get("description"))[:600],
         "",
@@ -126,18 +127,21 @@ def body(d):
     return "\n".join(lines)
 
 
-def save(number, d, old_state=None):
-    """Create (number None) or update an issue so it matches d."""
+def save(number, d, pending=False):
+    """Create (number None) or update an issue so it matches d. Fixed and triaged issues are closed;
+    pending: the triage is still in a pull request, so the issue stays open until it is on main."""
     labels = ["cve", f"cve:{d['status']}"]
-    state = "closed" if d["status"] == "fixed" else "open"
+    state = "closed" if d["status"] == "fixed" or (d["status"] == "triaged" and not pending) else "open"
     payload = {"title": f"{d['cve']} in {d['package']}", "body": body(d), "labels": labels}
     if number is None:
         r = gh(f"repos/{REPO}/issues", body=payload)
         log(f"opened {d['id']} {('#' + str(r['number'])) if r else ''}")
-        return
+        if state == "open" or not r:
+            return
+        number = r["number"]
     payload["state"] = state
     if state == "closed":
-        payload["state_reason"] = "completed"
+        payload["state_reason"] = "completed" if d["status"] == "fixed" else "not_planned"
     gh(f"repos/{REPO}/issues/{number}", "-X", "PATCH", body=payload)
 
 
@@ -154,6 +158,17 @@ def triage_info(wl, row):
             own = [c.split(": ", 1)[1] for c in comments if c.startswith(row["cve"] + ": ")]
             return " ".join(own or comments), str(rule.get("until") or "")
     return None, None
+
+
+UNFIXED = "UNFIXED: "
+
+
+def set_triage(d, reason, until):
+    """A whitelisted CVE is triaged, unless its reason says that it is real: then it stays open."""
+    if (reason or "").startswith(UNFIXED):
+        d.update(status="open", reason="No fix yet: " + reason[len(UNFIXED):], until=until, pr=None)
+    else:
+        d.update(status="triaged", reason=reason, until=until)
 
 
 def pr_open(url):
@@ -194,12 +209,12 @@ def cmd_sync(findings_path, wl_path, run, changes_path=None):
         wl = tomllib.load(f)
     ensure_labels()
     have = issues()
-    seen, changes = set(), []
+    seen, changes, closed, n_open = set(), [], 0, 0
     t = now()
     for r in rows:
         fid = finding_id(r)
         seen.add(fid)
-        number, old, _ = have.get(fid, (None, {}, None))
+        number, old, state = have.get(fid, (None, {}, None))
         d = dict(old)
         d.update({
             "id": fid, "cve": r["cve"], "package": r["package"], "version": r.get("version"),
@@ -209,8 +224,7 @@ def cmd_sync(findings_path, wl_path, run, changes_path=None):
         })
         d.setdefault("first_seen", t)
         if r.get("whitelisted"):
-            d["status"] = "triaged"
-            d["reason"], d["until"] = triage_info(wl, r)
+            set_triage(d, *triage_info(wl, r))
         elif r.get("pr"):  # Dependabot's own pull request
             d.update(status="fixing", pr=r["pr"], reason=None, until=None)
         elif old.get("status") == "fixing" and pr_open(old.get("pr")):
@@ -219,8 +233,13 @@ def cmd_sync(findings_path, wl_path, run, changes_path=None):
             d.update(status="open", reason=None, until=None, pr=None, session=None)
         if number is None or old.get("status") == "fixed":
             changes.append(f"New: {r['cve']} in {r['package']} ({r.get('score') or 'no score'})")
+        n_open += d["status"] != "triaged"
+        if number is not None and d["status"] == "triaged" and state != "closed":
+            closed += 1
         if d != old:
             save(number, d)
+    if closed:
+        changes.append(f"Closed as not affecting the nodes: {closed}")
     for fid, (number, old, _) in have.items():
         if fid not in seen and old.get("status") != "fixed":
             d = dict(old, status="fixed", fixed_at=t, run=run)
@@ -229,7 +248,7 @@ def cmd_sync(findings_path, wl_path, run, changes_path=None):
             changes.append(f"Gone: {old['cve']} in {old['package']}")
     if changes_path:
         with open(changes_path, "w") as f:
-            json.dump(changes, f)
+            json.dump({"open": n_open, "changes": changes}, f)
 
 
 def cmd_whitelist(path, decisions_path, days):
@@ -290,9 +309,9 @@ def cmd_triaged(rows_path, wl_path, pr, session, run):
         number, old, _ = have[finding_id(r)]
         if old.get("status") == "triaged":
             continue
-        reason, until = triage_info(wl, r)
-        save(number, dict(old, status="triaged", reason=reason, until=until, pr=pr or old.get("pr"),
-                          session=session or old.get("session"), run=run))
+        d = dict(old, pr=pr or old.get("pr"), session=session or old.get("session"), run=run)
+        set_triage(d, *triage_info(wl, r))
+        save(number, d, pending=True)
 
 
 def cmd_run(run_path):

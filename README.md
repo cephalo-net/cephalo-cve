@@ -53,7 +53,7 @@ token.
 
 - Labels: `cve` and exactly one of `cve:open`, `cve:fixing`, `cve:triaged`, `cve:fixed`.
 - Title: `<CVE id> in <package>` (for example `CVE-2026-66032 in libssh2`).
-- State: closed when the status is `fixed`, open otherwise.
+- State: closed when the status is `fixed`, or `triaged` on `main` (it does not affect the nodes). Open otherwise.
 - Body: a human summary, then one machine-readable block:
 
 ```html
@@ -82,7 +82,7 @@ token.
 
 - `id`: `<source>:<package>:<CVE or GHSA id>` (Dependabot: `<repository>/<package>`), stable across versions. `source`: `vulnix` or
   `dependabot`. `repo`: where the fix lands (infra, or the service repository for Dependabot).
-- `status`: `open` (no fix yet), `fixing` (a pull request is open), `triaged` (whitelisted
+- `status`: `open` (no fix yet; `reason` is set if a triage confirmed that), `fixing` (a pull request is open), `triaged` (whitelisted
   until `until`, because of `reason`), `fixed` (gone from `main`).
 - `pr`: the pull request that fixes or triages it. `session`: the agent transcript of the run
   that did it. `alert`: the Dependabot alert URL.

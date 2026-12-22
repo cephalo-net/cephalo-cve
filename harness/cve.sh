@@ -275,10 +275,16 @@ cmd_run() {
   main_rev=$(git rev-parse --short HEAD) n_before=$(count_open "$STATE/before.json")
   trap record EXIT
   track sync "$STATE/findings.json" security/vulnix-whitelist.toml "$run" "$STATE/changes.json"
-  while IFS= read -r line; do notes+=("$line"); done < <(jq -r '.[]' "$STATE/changes.json")
+  while IFS= read -r line; do notes+=("$line"); done < <(jq -r '.changes[]' "$STATE/changes.json")
 
+  if [[ "$mode" == run ]]; then
+    # Open issues, so real CVEs that are whitelisted for lack of a fix count too.
+    n_before=$(jq .open "$STATE/changes.json")
+    outcome=scanned
+    if ((n_before == 0)); then outcome=clean; fi
+    return
+  fi
   if ((n_before == 0)); then outcome=clean; return; fi
-  if [[ "$mode" == run ]]; then outcome=scanned; return; fi
   pr=$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json number -q '.[0].number // empty')
   if [[ -n "$pr" ]]; then
     pr_url="https://github.com/$REPO/pull/$pr"

@@ -179,13 +179,15 @@ class RenderTest(unittest.TestCase):
             finding(id="d", cve="CVE-2026-4", score=None, status="triaged"),
             finding(id="e", cve="CVE-2026-5", score=8.1, status="open"),
         ]
-        active, fixed = render.order(fs)
-        self.assertEqual([f["id"] for f in active], ["b", "e", "a", "d"])
+        active, harmless, fixed = render.order(fs)
+        self.assertEqual([f["id"] for f in active], ["b", "e", "a"])
+        self.assertEqual([f["id"] for f in harmless], ["d"])
         self.assertEqual([f["id"] for f in fixed], ["c"])
         out = render.page({"findings": fs})
         positions = [out.index(f"CVE-2026-{n}<") for n in (2, 5, 1, 4)]
         self.assertEqual(positions, sorted(positions))
         details = out.index("<details>")
+        self.assertGreater(out.index("CVE-2026-4<"), details)
         self.assertGreater(out.index("CVE-2026-3<"), details)
         self.assertLess(out.index("CVE-2026-1<"), details)
 
@@ -201,13 +203,13 @@ class RenderTest(unittest.TestCase):
         by_status, by_sev = render.counts(fs)
         self.assertEqual(by_status, {"open": 1, "fixing": 0, "triaged": 1, "fixed": 1})
         self.assertEqual(by_sev["critical"], 1)
-        self.assertEqual(by_sev["medium"], 1)
+        self.assertEqual(by_sev["medium"], 0)  # closed: does not affect the nodes
         self.assertEqual(by_sev["high"], 0)
 
     def test_empty(self):
         out = render.page({"findings": [], "runs": [], "fetched_at": "2026-12-18T16:00:00Z"})
         self.assertIn("No runs recorded yet.", out)
-        self.assertIn("Fixed (0)", out)
+        self.assertIn("Closed, fixed (0)", out)
         self.assertIn("refreshed 2026-12-18 16:00 UTC", out)
 
 

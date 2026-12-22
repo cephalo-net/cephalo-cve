@@ -219,7 +219,9 @@ def cmd_whitelist(path, decisions_path, days):
         for k, v in tomllib.loads(text).items()
         if str(v.get("until") or end) > today.isoformat()
     }
-    for d in json.load(open(decisions_path)):
+    with open(decisions_path) as f:
+        decisions = json.load(f)
+    for d in decisions:
         if d["decision"] == "override":
             continue
         e = entries.setdefault(d["name"], {"cve": [], "comment": [], "until": end})

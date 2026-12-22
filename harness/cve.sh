@@ -129,6 +129,7 @@ run_agent() {
   claude=$(readlink -f "$(command -v claude)")
   # Only Claude Code's own closure and the nixpkgs source: other store paths can hold private sources.
   while IFS= read -r p; do binds+=(--ro-bind "$p" "$p"); done < <(nix-store -qR "$claude")
+  # Not --bare: it offers only Read and Edit. The sandbox has no settings, hooks or login to skip anyway.
   log "agent: Claude Code on $MODEL"
   timeout "${CVE_AGENT_TIMEOUT:-1h}" bwrap --unshare-all --share-net --die-with-parent --new-session --clearenv \
     --proc /proc --dev /dev --tmpfs /tmp --ro-bind /etc/passwd /etc/passwd \
@@ -137,7 +138,7 @@ run_agent() {
     --setenv ANTHROPIC_BASE_URL "$LLM_URL" --setenv ANTHROPIC_AUTH_TOKEN none \
     --setenv ANTHROPIC_DEFAULT_HAIKU_MODEL "$MODEL" \
     --setenv DISABLE_AUTOUPDATER 1 --setenv CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC 1 \
-    "$claude" --bare -p --model "$MODEL" --max-turns 150 \
+    "$claude" -p --model "$MODEL" --max-turns 150 --strict-mcp-config \
     --tools Read,Grep,Glob,Write,Edit --allowed-tools Read Grep Glob Write Edit \
     --permission-mode dontAsk --output-format stream-json --verbose \
     <"$HARNESS/agent.md" >"$STATE/agent.jsonl" 2>"$STATE/agent.err" ||

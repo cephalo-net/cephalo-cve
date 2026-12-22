@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 SEVERITIES = ("critical", "high", "medium", "low", "unknown")
 STATUSES = ("open", "fixing", "triaged", "fixed")
+HOME = "http://map.cephalo.nikopoulos.xyz:8070/home"  # the index of every page on cephalo net
 
 
 def e(s):
@@ -253,5 +254,5 @@ def page(data, now=None):
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cephalo net CVEs</title><style>{CSS}</style></head>
-<body><header><h1>cephalo net CVEs</h1><nav>{nav}</nav></header>
+<body><header><h1><a href="{HOME}" style="color:inherit">cephalo net</a> CVEs</h1><nav><a href="{HOME}">Home</a>{nav}</nav></header>
 <main>{body}</main></body></html>"""
